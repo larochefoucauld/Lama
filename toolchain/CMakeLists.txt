@@ -10,7 +10,7 @@ endif()
 
 # Shared tools
 add_library(lama_common STATIC
-  src/common/bytecode.cpp src/common/opcodes.cpp)
+  src/common/bytecode.cpp src/common/opcodes.cpp src/common/decoder.cpp)
 target_include_directories(lama_common PUBLIC src/common)
 target_compile_options(lama_common PRIVATE -Wall -Wextra)
 
@@ -27,6 +27,11 @@ add_executable(lamai
 set_source_files_properties(src/vm/api_check.cpp PROPERTIES INCLUDE_DIRECTORIES ${RT})
 target_compile_options(lamai PRIVATE -Wall -Wextra)
 target_link_libraries(lamai PRIVATE lama_common lama_runtime)
+
+add_executable(lama-analyzer
+  src/analyzer/main.cpp src/analyzer/sequences.cpp)
+target_compile_options(lama-analyzer PRIVATE -Wall -Wextra)
+target_link_libraries(lama-analyzer PRIVATE lama_common)
 
 # Sanitizer build of the interpreter (the C runtime stays uninstrumented)
 # cmake -S iterative_vm -B .build/cmake/sanitized_release -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DLAMAI_SANITIZE=ON

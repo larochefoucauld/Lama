@@ -205,3 +205,26 @@ $ time ../dune/default/src/Driver.exe -runtime ../dune/default/runtime -i ../../
 # user    0m24,505s
 # sys     0m0,293s
 ```
+
+## `lama-analyzer`: bytecode statistics
+
+`toolchain/` also includes `lama-analyzer`, a static analyzer of parameterized bytecode sequences.
+
+### Running
+The number of displayed sequences can be limited with `-n` option.
+
+```bash
+$ mkdir -p .build/playground && cd .build/playground
+$ ../dune/default/src/Driver.exe -runtime ../dune/default/runtime -b ../../performance/Sort.lama
+$ ../cmake/release/lama-analyzer -n 10 Sort.bc
+#        31  DROP
+#        28  DUP
+#        21  ELEM
+#        16  CONST 1
+#        13  CONST 1 ; ELEM
+#        11  CONST 0
+#        11  DROP ; DUP
+#        11  DUP ; CONST 1
+#        10  DROP ; DROP
+#         8  CONST 0 ; ELEM
+```
