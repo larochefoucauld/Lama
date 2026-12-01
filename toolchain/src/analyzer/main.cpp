@@ -57,24 +57,21 @@ int main(int argc, char** argv) {
 
   try {
     lama::Bytecode bc = lama::Bytecode::load(argv[i]);
-    std::vector<lama::Insn> insns = lama::decode_all(bc.code());
-    std::vector<lama::SequenceStats> stats = lama::count_sequences(bc, insns, 2);
+    std::vector<std::size_t> offsets = lama::decode_offsets(bc.code());
+    std::vector<lama::SequenceStats> stats = lama::count_sequences(bc, offsets, 2);
 
     std::sort(stats.begin(), stats.end(), [](const auto& a, const auto& b) {
       if (a.count != b.count) {
         return a.count > b.count;
       }
-      if (a.length != b.length) {
-        return a.length < b.length;
-      }
-      return a.text < b.text;
+      return a.seq < b.seq;
     });
     if (top != 0 && stats.size() > top) {
       stats.resize(top);
     }
 
-    for (const lama::SequenceStats& s : stats) {
-      std::printf("%8zu  %s\n", s.count, s.text.c_str());
+    for (const lama::SequenceStats& stat : stats) {
+      std::printf("%8zu  %s\n", stat.count, stat.seq.serialize().c_str());
     }
     std::fflush(stdout);
     return 0;
