@@ -88,6 +88,12 @@ public:
     return code_;
   }
 
+  std::span<const PublicSymbol> public_symbols() const {
+    return pubs_;
+  }
+
+  std::vector<std::size_t> entry_points() const;
+
   // String table lookup
   std::string_view string_at(std::int32_t offset) const;
 
@@ -100,6 +106,7 @@ private:
   std::span<const std::uint8_t> string_table_;
   std::span<const std::uint8_t> code_;
   std::size_t globals_count_ = 0;
+  std::vector<PublicSymbol> pubs_;
 };
 
 } // namespace lama

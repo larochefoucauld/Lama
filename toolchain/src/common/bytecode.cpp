@@ -75,6 +75,16 @@ std::string_view Bytecode::string_at(std::int32_t offset) const {
   };
 }
 
+std::vector<std::size_t> Bytecode::entry_points() const {
+  std::vector<std::size_t> result = {0};
+  for (const PublicSymbol& pub : pubs_) {
+    if (pub.kind == PubKind::Function && pub.code_offset > 0) {
+      result.push_back(static_cast<std::size_t>(pub.code_offset));
+    }
+  }
+  return result;
+}
+
 Bytecode Bytecode::load(const std::string& path) {
   Bytecode bc;
   bc.data_ = read_file(path);
@@ -117,6 +127,18 @@ Bytecode Bytecode::load(const std::string& path) {
   bc.globals_count_ = static_cast<std::size_t>(globals);
   if (bc.code_.back() != static_cast<std::uint8_t>(Op::Eof)) {
     throw BytecodeError("bytecode must end with EOF opcode");
+  }
+
+  Reader pubs(all, pubs_off);
+  bc.pubs_.reserve(static_cast<std::size_t>(n_pubs));
+  for (std::int32_t i = 0; i < n_pubs; i++) {
+    std::int32_t name_offset = pubs.i32();
+    std::int32_t code_offset = pubs.i32();
+    std::uint8_t flag = pubs.u8();
+    if (flag > static_cast<std::uint8_t>(PubKind::Global)) {
+      throw BytecodeError("unknown public symbol kind " + std::to_string(flag));
+    }
+    bc.pubs_.push_back({bc.string_at(name_offset), code_offset, static_cast<PubKind>(flag)});
   }
   // TODO: imports
 
