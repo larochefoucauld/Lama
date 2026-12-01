@@ -13,15 +13,18 @@
 
 namespace lama {
 
-// Decoded instruction
 struct Insn {
   std::size_t offset = 0;
+  std::size_t size = 0; // encoded size in bytes
   Op op = Op::Eof;
   std::vector<std::int32_t> args;
+
+  std::string serialize(const Bytecode& bc) const;
+  
+  static void decode(Insn& insn, std::span<const std::uint8_t> code, std::size_t offset);
 };
 
-std::vector<Insn> decode_all(std::span<const std::uint8_t> code);
-
-std::string format_insn(const Bytecode& bc, const Insn& insn);
+// Get instruction offsets
+std::vector<std::size_t> decode_offsets(std::span<const std::uint8_t> code);
 
 } // namespace lama

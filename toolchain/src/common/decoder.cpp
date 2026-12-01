@@ -127,83 +127,98 @@ void append_offset(std::string& out, std::int64_t v) {
   out += buf;
 }
 
+const Format* find_format(Op op) {
+  for (const Format& f : Formats) {
+    if (f.op == op) {
+      return &f;
+    }
+  }
+  return nullptr;
+}
+
+// Decode the instruction at `offset`, return its end offset
+std::size_t decode_at(std::span<const std::uint8_t> code, std::size_t offset, Insn& insn) {
+  Reader r(code, offset);
+  insn.offset = r.pos();
+  std::uint8_t opcode = r.u8();
+  insn.op = static_cast<Op>(opcode);
+
+  const Format* format = find_format(insn.op);
+  if (!format) {
+    char buf[64];
+    std::snprintf(buf, sizeof(buf), "unknown opcode 0x%02x at offset %zu", opcode, insn.offset);
+    throw BytecodeError(buf);
+  }
+
+  insn.args.clear();
+  for (OperandType type : format->operands) {
+    switch (type) {
+    case OperandType::U8:
+      insn.args.push_back(r.u8());
+      break;
+    case OperandType::I32:
+      insn.args.push_back(r.i32());
+      break;
+    case OperandType::CaptureList: {
+      if (insn.args.empty() || insn.args.back() < 0) {
+        throw BytecodeError("malformed closure at offset " + std::to_string(insn.offset));
+      }
+      std::size_t n = static_cast<std::size_t>(insn.args.back());
+      for (std::size_t j = 0; j < n; ++j) {
+        std::uint8_t kind = r.u8();
+        if (kind > static_cast<std::uint8_t>(ClosureCaptureKind::Captured)) {
+          throw BytecodeError(
+              "unknown capture kind " + std::to_string(kind) + " at offset " + std::to_string(insn.offset)
+          );
+        }
+        insn.args.push_back(kind);
+        insn.args.push_back(r.i32());
+      }
+      break;
+    }
+    }
+  }
+  return r.pos();
+}
+
 } // namespace
 
-std::vector<Insn> decode_all(std::span<const std::uint8_t> code) {
-  std::vector<Insn> insns;
-  Reader r(code);
-  while (!r.at_end()) {
-    Insn insn;
-    insn.offset = r.pos();
-    std::uint8_t opcode = r.u8();
-    insn.op = static_cast<Op>(opcode);
+void Insn::decode(Insn& insn, std::span<const std::uint8_t> code, std::size_t offset) {
+  insn.size = decode_at(code, offset, insn) - offset;
+}
 
-    const Format* format = nullptr;
-    for (const Format& f : Formats) {
-      if (f.op == insn.op) {
-        format = &f;
-        break;
-      }
-    }
-    if (!format) {
-      char buf[64];
-      std::snprintf(buf, sizeof(buf), "unknown opcode 0x%02x at offset %zu", opcode, insn.offset);
-      throw BytecodeError(buf);
-    }
-
-    for (std::size_t i = 0; i < format->operands.size(); ++i) {
-      switch (format->operands[i]) {
-      case OperandType::U8:
-        insn.args.push_back(r.u8());
-        break;
-      case OperandType::I32:
-        insn.args.push_back(r.i32());
-        break;
-      case OperandType::CaptureList: {
-        if (insn.args.empty() || insn.args.back() < 0) {
-          throw BytecodeError("malformed closure at offset " + std::to_string(insn.offset));
-        }
-        std::size_t n = static_cast<std::size_t>(insn.args.back());
-        for (std::size_t j = 0; j < n; ++j) {
-          std::uint8_t kind = r.u8();
-          if (kind > static_cast<std::uint8_t>(ClosureCaptureKind::Captured)) {
-            throw BytecodeError(
-                "unknown capture kind " + std::to_string(kind) + " at offset " + std::to_string(insn.offset)
-            );
-          }
-          insn.args.push_back(kind);
-          insn.args.push_back(r.i32());
-        }
-        break;
-      }
-      }
-    }
-    insns.push_back(std::move(insn));
+std::vector<std::size_t> decode_offsets(std::span<const std::uint8_t> code) {
+  Insn insn;
+  std::vector<std::size_t> offsets;
+  std::size_t offset = 0;
+  while (offset < code.size()) {
+    offset = decode_at(code, offset, insn);
+    offsets.push_back(insn.offset);
     if (insn.op == Op::Eof) {
       break;
     }
   }
-  return insns;
+  return offsets;
 }
 
-std::string format_insn(const Bytecode& bc, const Insn& insn) {
-  const char* name = op_name(static_cast<std::uint8_t>(insn.op));
+std::string Insn::serialize(const Bytecode& bc) const {
+  const char* name = op_name(static_cast<std::uint8_t>(op));
   assert(name);
   std::string out = name;
-  for (std::size_t i = 0; i < insn.args.size(); ++i) {
+  for (std::size_t i = 0; i < args.size(); ++i) {
     out += ' ';
-    if (i == 0 && has_string_operand(insn.op)) {
+    if (i == 0 && has_string_operand(op)) {
       out += '"';
-      append_escaped(out, bc.string_at(insn.args[i]));
+      append_escaped(out, bc.string_at(args[i]));
       out += '"';
-    } else if (i == 0 && has_code_target(insn.op) && insn.args[i] < 0) {
+    } else if (i == 0 && has_code_target(op) && args[i] < 0) {
       // External reference: lookup string table
-      const std::int32_t offset = static_cast<std::int32_t>(-static_cast<std::int64_t>(insn.args[i]) - 1);
+      const std::int32_t offset = static_cast<std::int32_t>(-static_cast<std::int64_t>(args[i]) - 1);
       out += bc.string_at(offset);
-    } else if (i == 0 && has_code_target(insn.op)) {
-      append_offset(out, insn.args[i]);
+    } else if (i == 0 && has_code_target(op)) {
+      append_offset(out, args[i]);
     } else {
-      out += std::to_string(insn.args[i]);
+      out += std::to_string(args[i]);
     }
   }
   return out;
