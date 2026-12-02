@@ -6,8 +6,8 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <span> 
-#include <string>
+#include <cstdio>
+#include <span>
 #include <vector>
 
 namespace lama {
@@ -16,7 +16,7 @@ struct InstSeq {
   Offset start; // start offset
   Offset end; // end offset
 
-  std::string serialize(const Bytecode& bc) const;
+  void print(std::FILE* out, const Bytecode& bc) const;
 
   struct Cmp {
     explicit Cmp(std::span<const std::uint8_t> code)

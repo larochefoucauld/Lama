@@ -7,8 +7,8 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <span>
-#include <string>
 #include <vector>
 
 namespace lama {
@@ -19,7 +19,7 @@ struct Insn {
   Op op = Op::Eof;
   std::vector<std::int32_t> args;
 
-  std::string serialize(const Bytecode& bc) const;
+  void print(std::FILE* out, const Bytecode& bc) const;
   
   static void decode(Insn& insn, std::span<const std::uint8_t> code, Offset offset);
 };

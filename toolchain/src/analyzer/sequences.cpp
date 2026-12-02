@@ -174,19 +174,19 @@ std::vector<SeqStats> count_sequences(const Bytecode& bc, unsigned max_length) {
   return result;
 }
 
-std::string InstSeq::serialize(const Bytecode& bc) const {
+void InstSeq::print(std::FILE* out, const Bytecode& bc) const {
   const std::span<const std::uint8_t> code = bc.code();
-  std::string out;
   Insn insn;
+  bool first = true;
   for (Offset offset = start; offset < end;) {
     Insn::decode(insn, code, offset);
     offset = insn.offset + static_cast<Offset>(insn.size);
-    if (!out.empty()) {
-      out += " ; ";
+    if (!first) {
+      std::fputs(" ; ", out);
     }
-    out += insn.serialize(bc);
+    first = false;
+    insn.print(out, bc);
   }
-  return out;
 }
 
 } // namespace lama

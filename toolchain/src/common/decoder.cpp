@@ -82,22 +82,20 @@ constexpr Format Formats[] = {
     {Op::Eof, {}},
 };
 
-void append_escaped(std::string& out, std::string_view s) {
-  char buf[8];
+void append_escaped(std::FILE* f, std::string_view s) {
   for (unsigned char c : s) {
     switch (c) {
     case '"':
-      out += "\\\"";
+      std::fputs("\\\"", f);
       break;
     case '\\':
-      out += "\\\\";
+      std::fputs("\\\\", f);
       break;
     default:
       if (c >= 0x20 && c <= 0x7e) {
-        out += static_cast<char>(c);
+        std::fputc(c, f);
       } else {
-        std::snprintf(buf, sizeof(buf), "\\x%02x", c);
-        out += buf;
+        std::fprintf(f, "\\x%02x", c);
       }
       break;
     }
@@ -121,10 +119,8 @@ bool has_code_target(Op op) {
   }
 }
 
-void append_offset(std::string& out, std::int64_t v) {
-  char buf[32];
-  std::snprintf(buf, sizeof(buf), "0x%.8x", static_cast<unsigned>(v));
-  out += buf;
+void append_offset(std::FILE* f, std::int64_t v) {
+  std::fprintf(f, "0x%.8x", static_cast<unsigned>(v));
 }
 
 const Format* find_format(Op op) {
@@ -187,27 +183,27 @@ void Insn::decode(Insn& insn, std::span<const std::uint8_t> code, Offset offset)
   insn.size = decode_at(code, offset, insn) - offset;
 }
 
-std::string Insn::serialize(const Bytecode& bc) const {
+void Insn::print(std::FILE* out, const Bytecode& bc) const {
   const char* name = op_name(static_cast<std::uint8_t>(op));
   assert(name);
-  std::string out = name;
+  std::fputs(name, out);
   for (std::size_t i = 0; i < args.size(); ++i) {
-    out += ' ';
+    std::fputc(' ', out);
     if (i == 0 && has_string_operand(op)) {
-      out += '"';
+      std::fputc('"', out);
       append_escaped(out, bc.string_at(args[i]));
-      out += '"';
+      std::fputc('"', out);
     } else if (i == 0 && has_code_target(op) && args[i] < 0) {
       // External reference: lookup string table
       const std::int32_t offset = static_cast<std::int32_t>(-static_cast<std::int64_t>(args[i]) - 1);
-      out += bc.string_at(offset);
+      std::string_view name = bc.string_at(offset);
+      std::fwrite(name.data(), 1, name.size(), out);
     } else if (i == 0 && has_code_target(op)) {
       append_offset(out, args[i]);
     } else {
-      out += std::to_string(args[i]);
+      std::fprintf(out, "%d", args[i]);
     }
   }
-  return out;
 }
 
 } // namespace lama

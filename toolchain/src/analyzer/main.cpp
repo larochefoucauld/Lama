@@ -70,7 +70,9 @@ int main(int argc, char** argv) {
     }
 
     for (const lama::SeqStats& stat : stats) {
-      std::printf("%8u  %s\n", stat.count, stat.seq.serialize(bc).c_str());
+      std::printf("%8u  ", stat.count);
+      stat.seq.print(stdout, bc);
+      std::fputc('\n', stdout);
     }
     std::fflush(stdout);
     return 0;
