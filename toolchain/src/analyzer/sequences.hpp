@@ -5,33 +5,41 @@
 #include "bytecode.hpp"
 
 #include <cstddef>
-#include <span>
+#include <cstdint>
+#include <span> 
 #include <string>
 #include <vector>
 
 namespace lama {
 
 struct InstSeq {
-  const Bytecode* bc;
-  std::size_t start; // start offset
-  std::size_t end; // end offset
-  std::size_t length; // number of instructions
+  Offset start; // start offset
+  Offset end; // end offset
 
-  bool operator==(const InstSeq& other) const;
-  bool operator<(const InstSeq& other) const;
+  std::string serialize(const Bytecode& bc) const;
 
-  std::string serialize() const;
+  struct Cmp {
+    explicit Cmp(std::span<const std::uint8_t> code)
+        : code_(code) {}
+
+    bool operator()(const InstSeq& a, const InstSeq& b) const;
+
+  private:
+    std::span<const std::uint8_t> code_;
+  };
 };
 
-struct SequenceStats {
+using Count = unsigned;
+
+
+struct SeqStats {
   InstSeq seq;
-  std::size_t count; // number of occurrences
+  Count count; // number of occurrences
 };
 
 // Set labels in the bytecode and determine linear blocks reachable from the
 // entry points. In each reachable block count sequences of parameterized bytecode
 // instructions of length up to max_length.
-std::vector<SequenceStats>
-count_sequences(const Bytecode& bc, std::span<const std::size_t> offsets, std::size_t max_length);
+std::vector<SeqStats> count_sequences(const Bytecode& bc, unsigned max_length);
 
 } // namespace lama

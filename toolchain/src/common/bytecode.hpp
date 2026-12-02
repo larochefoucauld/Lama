@@ -17,23 +17,26 @@ public:
   using std::runtime_error::runtime_error;
 };
 
+// Bytecode offset
+using Offset = unsigned;
+
 // Little-endian bytecode reader
 class Reader {
 public:
   static_assert(std::endian::native == std::endian::little, "target byte order must match the one of bytecode");
 
-  explicit Reader(std::span<const std::uint8_t> data, std::size_t pos = 0)
+  explicit Reader(std::span<const std::uint8_t> data, Offset pos = 0)
       : data_(data)
       , pos_(pos) {}
 
   std::uint8_t u8();
   std::int32_t i32();
 
-  std::size_t pos() const {
+  Offset pos() const {
     return pos_;
   }
 
-  void seek(std::size_t pos) {
+  void seek(Offset pos) {
     pos_ = pos;
   }
 
@@ -43,7 +46,7 @@ public:
 
 private:
   std::span<const std::uint8_t> data_;
-  std::size_t pos_;
+  Offset pos_;
 };
 
 enum class PubKind : std::uint8_t {
@@ -92,7 +95,7 @@ public:
     return pubs_;
   }
 
-  std::vector<std::size_t> entry_points() const;
+  std::vector<Offset> entry_points() const;
 
   // String table lookup
   std::string_view string_at(std::int32_t offset) const;

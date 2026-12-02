@@ -1,7 +1,6 @@
 // lama-analyzer: static analyzer of parameterized bytecode sequences
 
 #include "bytecode.hpp"
-#include "decoder.hpp"
 #include "sequences.hpp"
 
 #include <algorithm>
@@ -57,21 +56,21 @@ int main(int argc, char** argv) {
 
   try {
     lama::Bytecode bc = lama::Bytecode::load(argv[i]);
-    std::vector<std::size_t> offsets = lama::decode_offsets(bc.code());
-    std::vector<lama::SequenceStats> stats = lama::count_sequences(bc, offsets, 2);
+    std::vector<lama::SeqStats> stats = lama::count_sequences(bc, 2);
 
-    std::sort(stats.begin(), stats.end(), [](const auto& a, const auto& b) {
+    lama::InstSeq::Cmp cmp(bc.code());
+    std::sort(stats.begin(), stats.end(), [&](const auto& a, const auto& b) {
       if (a.count != b.count) {
         return a.count > b.count;
       }
-      return a.seq < b.seq;
+      return cmp(a.seq, b.seq);
     });
     if (top != 0 && stats.size() > top) {
       stats.resize(top);
     }
 
-    for (const lama::SequenceStats& stat : stats) {
-      std::printf("%8zu  %s\n", stat.count, stat.seq.serialize().c_str());
+    for (const lama::SeqStats& stat : stats) {
+      std::printf("%8u  %s\n", stat.count, stat.seq.serialize(bc).c_str());
     }
     std::fflush(stdout);
     return 0;

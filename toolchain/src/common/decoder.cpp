@@ -137,7 +137,7 @@ const Format* find_format(Op op) {
 }
 
 // Decode the instruction at `offset`, return its end offset
-std::size_t decode_at(std::span<const std::uint8_t> code, std::size_t offset, Insn& insn) {
+Offset decode_at(std::span<const std::uint8_t> code, Offset offset, Insn& insn) {
   Reader r(code, offset);
   insn.offset = r.pos();
   std::uint8_t opcode = r.u8();
@@ -146,7 +146,7 @@ std::size_t decode_at(std::span<const std::uint8_t> code, std::size_t offset, In
   const Format* format = find_format(insn.op);
   if (!format) {
     char buf[64];
-    std::snprintf(buf, sizeof(buf), "unknown opcode 0x%02x at offset %zu", opcode, insn.offset);
+    std::snprintf(buf, sizeof(buf), "unknown opcode 0x%02x at offset %u", opcode, insn.offset);
     throw BytecodeError(buf);
   }
 
@@ -183,22 +183,8 @@ std::size_t decode_at(std::span<const std::uint8_t> code, std::size_t offset, In
 
 } // namespace
 
-void Insn::decode(Insn& insn, std::span<const std::uint8_t> code, std::size_t offset) {
+void Insn::decode(Insn& insn, std::span<const std::uint8_t> code, Offset offset) {
   insn.size = decode_at(code, offset, insn) - offset;
-}
-
-std::vector<std::size_t> decode_offsets(std::span<const std::uint8_t> code) {
-  Insn insn;
-  std::vector<std::size_t> offsets;
-  std::size_t offset = 0;
-  while (offset < code.size()) {
-    offset = decode_at(code, offset, insn);
-    offsets.push_back(insn.offset);
-    if (insn.op == Op::Eof) {
-      break;
-    }
-  }
-  return offsets;
 }
 
 std::string Insn::serialize(const Bytecode& bc) const {

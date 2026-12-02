@@ -6,7 +6,8 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
-#include <new>
+#include <limits>
+#include <string>
 
 namespace lama {
 
@@ -28,6 +29,10 @@ std::vector<std::uint8_t> read_file(const std::string& path) {
   if (ec) {
     std::fclose(f);
     throw BytecodeError("cannot stat '" + path + "': " + ec.message());
+  }
+  if (size > std::numeric_limits<Offset>().max()) {
+    std::fclose(f);
+    throw BytecodeError("file too large: " + path + " (" + std::to_string(size) + ") bytes");
   }
   std::vector<std::uint8_t> data;
   data.resize(size);
@@ -75,11 +80,11 @@ std::string_view Bytecode::string_at(std::int32_t offset) const {
   };
 }
 
-std::vector<std::size_t> Bytecode::entry_points() const {
-  std::vector<std::size_t> result = {0};
+std::vector<Offset> Bytecode::entry_points() const {
+  std::vector<Offset> result = {0};
   for (const PublicSymbol& pub : pubs_) {
     if (pub.kind == PubKind::Function && pub.code_offset > 0) {
-      result.push_back(static_cast<std::size_t>(pub.code_offset));
+      result.push_back(static_cast<Offset>(pub.code_offset));
     }
   }
   return result;

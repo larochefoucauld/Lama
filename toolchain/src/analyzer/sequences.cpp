@@ -3,12 +3,10 @@
 #include "decoder.hpp"
 
 #include <algorithm>
-#include <cassert>
 #include <cstdio>
 #include <deque>
 #include <map>
 #include <string>
-#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -50,143 +48,125 @@ std::string hex(std::int64_t v) {
 
 } // namespace
 
-bool InstSeq::operator==(const InstSeq& other) const {
-  if (length != other.length) {
-    return false;
-  }
-  return std::equal(bc->code().begin() + start, bc->code().begin() + end, other.bc->code().begin() + other.start);
-}
-
-bool InstSeq::operator<(const InstSeq& other) const {
-  if (length != other.length) {
-    return length < other.length;
-  }
+bool InstSeq::Cmp::operator()(const InstSeq& a, const InstSeq& b) const {
   return std::lexicographical_compare(
-      bc->code().begin() + start,
-      bc->code().begin() + end,
-      other.bc->code().begin() + other.start,
-      other.bc->code().begin() + other.end
+      code_.begin() + a.start,
+      code_.begin() + a.end,
+      code_.begin() + b.start,
+      code_.begin() + b.end
   );
 }
 
-std::vector<SequenceStats>
-count_sequences(const Bytecode& bc, std::span<const std::size_t> offsets, std::size_t max_length) {
-  if (offsets.empty() || max_length == 0) {
+std::vector<SeqStats> count_sequences(const Bytecode& bc, unsigned max_length) {
+  if (max_length == 0) {
     return {};
   }
   const std::span<const std::uint8_t> code = bc.code();
-  if (code[offsets.back()] != static_cast<std::uint8_t>(Op::Eof)) {
-    throw BytecodeError("code does not end with EOF");
+  if (code.empty()) {
+    throw BytecodeError("empty code section");
   }
 
-  // Map code offset to instruction index
-  std::unordered_map<std::size_t, std::size_t> index_of;
-  index_of.reserve(offsets.size());
-  for (std::size_t i = 0; i < offsets.size(); ++i) {
-    index_of.emplace(offsets[i], i);
-  }
-  auto resolve_target = [&](Insn& insn) -> std::size_t {
-    assert(has_internal_code_target(insn));
-    auto target = insn.args.front();
-    auto at = index_of.find(static_cast<std::size_t>(target));
-    if (at == index_of.end()) {
-      throw BytecodeError(
-          "jump target " + hex(target) + " at offset " + hex(static_cast<std::int64_t>(insn.offset)) +
-          " does not point at an instruction boundary"
-      );
-    }
-    return at->second;
+  Insn insn;
+  auto decode = [&](Offset offset) {
+    Insn::decode(insn, code, offset);
+    return insn;
   };
-
-  auto decode = [&](Insn& insn, std::size_t i) {
-    return Insn::decode(insn, code, offsets[i]);
+  // Offset of the instruction following `insn`
+  auto next_offset = [&](const Insn& i) {
+    return i.offset + static_cast<Offset>(i.size);
   };
 
   // Entry points: start of the code and public functions
-  std::vector<std::size_t> entrypoints;
+  std::vector<Offset> entrypoints;
+  std::unordered_set<Offset> labels;
   for (std::size_t entry : bc.entry_points()) {
-    auto at = index_of.find(entry);
-    if (at == index_of.end()) {
-      throw BytecodeError(
-          "entry point " + hex(static_cast<std::int64_t>(entry)) + " does not point at an instruction boundary"
-      );
+    if (entry >= code.size()) {
+      throw BytecodeError("entry point " + hex(static_cast<std::int64_t>(entry)) + " is outside the code section");
     }
-    entrypoints.push_back(at->second);
+    entrypoints.push_back(static_cast<Offset>(entry));
+    labels.insert(static_cast<Offset>(entry));
   }
 
   // Block start labels:
-  // - entry points
+  // - entry points (added above)
   // - jump targets
   // - the instruction after a call
-  std::unordered_set<std::size_t> labels(entrypoints.begin(), entrypoints.end());
-  Insn insn;
-  for (std::size_t i = 0; i < offsets.size(); ++i) {
-    decode(insn, i);
-    if (has_internal_code_target(insn)) {
-      labels.insert(resolve_target(insn));
+  bool ends_with_eof = false;
+  for (Offset offset = 0; offset < code.size();) {
+    Insn current = decode(offset);
+    if (has_internal_code_target(current)) {
+      labels.insert(static_cast<Offset>(current.args.front()));
     }
-    if (insn.op == Op::Call) {
-      assert(i + 1 < offsets.size());
-      labels.insert(i + 1);
+    Offset next = next_offset(current);
+    if (current.op == Op::Call && next < code.size()) {
+      labels.insert(next);
     }
+    if (current.op == Op::Eof) {
+      ends_with_eof = true;
+      break;
+    }
+    offset = next;
+  }
+  if (!ends_with_eof) {
+    throw BytecodeError("code does not end with EOF");
   }
 
-  // Determine reachable blocks by walking CFG
-  // starting from bytecode entry points
-  std::unordered_set<std::size_t> reachable_labels;
-  std::vector<std::size_t> worklist = entrypoints;
+  // Determine reachable blocks by walking the CFG from the entry points
+  std::unordered_set<Offset> reachable_labels;
+  std::vector<Offset> worklist = entrypoints;
   while (!worklist.empty()) {
-    std::size_t label = worklist.back();
+    Offset label = worklist.back();
     worklist.pop_back();
     if (reachable_labels.contains(label)) {
       continue;
     }
     reachable_labels.insert(label);
-    for (size_t i = label; i < offsets.size(); ++i) {
-      if (i != label && labels.contains(i)) {
+    for (Offset offset = label; offset < code.size();) {
+      if (offset != label && labels.contains(offset)) {
         // Fall-through block: mark the next one as reachable
-        worklist.push_back(i);
+        worklist.push_back(offset);
       }
-      decode(insn, i);
-      if (has_internal_code_target(insn)) {
-        worklist.push_back(resolve_target(insn));
+      Insn current = decode(offset);
+      if (has_internal_code_target(current)) {
+        worklist.push_back(static_cast<Offset>(current.args.front()));
       }
-      if (is_terminator(insn)) {
+      if (is_terminator(current)) {
         break;
       }
+      offset = next_offset(current);
     }
   }
 
   // Count sequences in each block
-  std::map<InstSeq, std::size_t> counts;
+  std::map<InstSeq, Count, InstSeq::Cmp> counts{InstSeq::Cmp(code)};
   std::deque<InstSeq> window;
-  for (std::size_t start : reachable_labels) {
+  for (Offset start : reachable_labels) {
     window.clear();
-    for (std::size_t i = start; i < offsets.size(); ++i) {
-      decode(insn, i);
-      std::size_t start_off = offsets[i];
-      std::size_t end_off = start_off + insn.size;
+    for (Offset offset = start; offset < code.size();) {
+      Insn current = decode(offset);
+      Offset end_off = next_offset(current);
 
       // Count sequences ending at this instruction: the current one alone,
       // and the current one preceded by up to max_length - 1 instructions
       // of the same block
-      ++counts[InstSeq{&bc, start_off, end_off, 1}];
-      std::size_t available = std::min(window.size(), max_length - 1);
+      ++counts[InstSeq{offset, end_off}];
+      std::size_t available = std::min(window.size(), static_cast<std::size_t>(max_length) - 1);
       for (std::size_t k = 1; k <= available; ++k) {
         const InstSeq& prefix = window[window.size() - k];
-        ++counts[InstSeq{&bc, prefix.start, end_off, k + 1}];
+        ++counts[InstSeq{prefix.start, end_off}];
       }
-      window.push_back(InstSeq{&bc, start_off, end_off, 1});
+      window.push_back(InstSeq{offset, end_off});
       if (window.size() == max_length) {
         window.pop_front();
       }
-      if (is_terminator(insn) || labels.contains(i + 1)) {
+      if (is_terminator(current) || labels.contains(end_off)) {
         break;
       }
+      offset = end_off;
     }
   }
 
-  std::vector<SequenceStats> result;
+  std::vector<SeqStats> result;
   result.reserve(counts.size());
   for (auto& [key, cnt] : counts) {
     result.push_back({key, cnt});
@@ -194,17 +174,17 @@ count_sequences(const Bytecode& bc, std::span<const std::size_t> offsets, std::s
   return result;
 }
 
-std::string InstSeq::serialize() const {
+std::string InstSeq::serialize(const Bytecode& bc) const {
+  const std::span<const std::uint8_t> code = bc.code();
   std::string out;
-  std::size_t offset = start;
   Insn insn;
-  for (std::size_t n = 0; n < length; ++n) {
-    Insn::decode(insn, bc->code(), offset);
-    offset = insn.offset + insn.size;
+  for (Offset offset = start; offset < end;) {
+    Insn::decode(insn, code, offset);
+    offset = insn.offset + static_cast<Offset>(insn.size);
     if (!out.empty()) {
       out += " ; ";
     }
-    out += insn.serialize(*bc);
+    out += insn.serialize(bc);
   }
   return out;
 }
