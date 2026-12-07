@@ -228,3 +228,34 @@ $ ../cmake/release/lama-analyzer -n 10 Sort.bc
 #        10  DROP ; DROP
 #         8  CONST 0 ; ELEM
 ```
+
+## Bytecode verification
+`lamai` verifies bytecode before interpretation which allows to reduce runtime validation overhead. It results in overall VM speedup:
+
+```bash
+$ mkdir -p .build/playground && cd .build/playground
+$ ../dune/default/src/Driver.exe -runtime ../dune/default/runtime -b ../../performance/Sort.lama
+$ time ../cmake/release/lamai --time Sort.bc
+lamai: verification: 0.021 ms
+lamai: execution: 5682.217 ms
+
+real    0m5,688s
+user    0m4,508s
+sys     0m1,180s
+$ time ../cmake/release_noverif/lamai --time Sort.bc
+lamai: execution: 7437.941 ms
+
+real    0m7,440s
+user    0m6,288s
+sys     0m1,151s
+$ time ../dune/default/src/Driver.exe -runtime ../dune/default/runtime -s ../../performance/Sort.lama < /dev/null
+real    0m17,056s
+user    0m16,712s
+sys     0m0,343s
+$ time ../dune/default/src/Driver.exe -runtime ../dune/default/runtime -i ../../performance/Sort.lama < /dev/null
+real    0m48,466s
+user    0m48,001s
+sys     0m0,460s
+```
+
+Testing was performed on [Sort.lama](performance/Sort.lama) test with array size 3500. `release_noverif` was built with `-DLAMAI_VERIFY=OFF` which makes `lamai` fall back to runtime validation.

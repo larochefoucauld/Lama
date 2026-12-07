@@ -91,6 +91,10 @@ public:
     return code_;
   }
 
+  std::span<std::uint8_t> mutable_code() {
+    return {data_.data() + (code_.data() - data_.data()), code_.size()};
+  }
+
   std::span<const PublicSymbol> public_symbols() const {
     return pubs_;
   }

@@ -3,6 +3,7 @@
 #include "builtins.hpp"
 #include "opcodes.hpp"
 #include "runtime_api.hpp"
+#include "verifier.hpp"
 
 #include <algorithm>
 #include <cassert>
@@ -138,9 +139,9 @@ template <bool Trace>
 void VM::run_loop() {
   const std::span<const std::uint8_t> code = bc_.code();
   const std::uint8_t* const base = code.data();
-  const std::uint8_t* const end = base + code.size();
+  [[maybe_unused]] const std::uint8_t* const end = base + code.size();
   aint* const globals = globals_;
-  const std::size_t n_globals = bc_.globals_count();
+  [[maybe_unused]] const std::size_t n_globals = bc_.globals_count();
   aint* const stack_limit = stack_low();
 
   const std::uint8_t* ip = base;
@@ -151,9 +152,13 @@ void VM::run_loop() {
 #define FAIL(msg) fail_at((msg), insn - base)
 
   auto get_operand_at = [&]<typename T>(const std::uint8_t* ip) -> T {
+#ifdef LAMAI_VERIFY
+    assert(ip + sizeof(T) <= end);
+#else
     if (ip + sizeof(T) > end) {
       FAIL("malformed bytecode: truncated operand");
     }
+#endif
     T v;
     std::memcpy(&v, ip, sizeof(v));
     return v;
@@ -176,42 +181,66 @@ void VM::run_loop() {
   };
 
   auto push = [&](aint v) {
+#ifdef LAMAI_VERIFY
+    assert(sp > stack_limit);
+#else
     if (sp == stack_limit) {
       FAIL("stack overflow");
     }
+#endif
     *--sp = v;
   };
   auto pop = [&]() -> aint {
+#ifdef LAMAI_VERIFY
+    assert(sp < bp);
+#else
     if (sp >= bp) {
       FAIL("malformed bytecode: operand stack underflow");
     }
+#endif
     return *sp++;
   };
   auto peek = [&]() -> aint {
+#ifdef LAMAI_VERIFY
+    assert(sp < bp);
+#else
     if (sp >= bp) {
       FAIL("malformed bytecode: operand stack underflow");
     }
+#endif
     return *sp;
   };
   auto reverse = [&](std::size_t n) -> void {
+#ifdef LAMAI_VERIFY
+    assert(sp + n <= bp);
+#else
     if (sp + n > bp) {
       FAIL("malformed bytecode: operand stack underflow");
     }
+#endif
     std::reverse<aint*>(sp, sp + n);
   };
   auto jump_to = [&](std::int32_t target) {
+#ifdef LAMAI_VERIFY
+    assert(static_cast<std::size_t>(target) < code.size());
+#else
     if (static_cast<std::size_t>(target) >= code.size()) {
       FAIL("malformed bytecode: jump target " + hex8(target) + " out of range");
     }
+#endif
     ip = base + target;
   };
 
   auto string_at = [&](std::int32_t offset) -> std::string_view {
+#ifdef LAMAI_VERIFY
+    return bc_.string_at(offset);
+#else
     try {
       return bc_.string_at(offset);
     } catch (const BytecodeError& e) {
       FAIL(std::string("malformed bytecode: ") + e.what());
     }
+#endif
   };
   auto tag_hash = [&](std::int32_t offset) -> aint {
     return LtagHash(string_at(offset).data());
@@ -227,33 +256,39 @@ void VM::run_loop() {
   };
 
   auto get_global = [&](std::int32_t idx) -> aint& {
+#ifdef LAMAI_VERIFY
+    assert(idx >= 0 && static_cast<std::size_t>(idx) < n_globals);
+#else
     if (idx < 0) {
       FAIL("external global variables are not supported yet");
     }
     if (static_cast<std::size_t>(idx) >= n_globals) {
       FAIL("malformed bytecode: global index " + std::to_string(idx) + " out of range");
     }
+#endif
     return globals[idx];
   };
   auto get_local = [&](std::int32_t idx) -> aint& {
+#ifndef LAMAI_VERIFY
     // Locals live between the frame header and the stack pointer
     if (idx < 0 || bp + FirstLocal - idx < sp) {
       FAIL("malformed bytecode: local index " + std::to_string(idx) + " out of range");
     }
+#endif
     return *(bp + FirstLocal - idx);
   };
   auto get_arg = [&](std::int32_t idx) -> aint& {
     aint n_args = bp[0];
+#ifndef LAMAI_VERIFY
     if (idx < 0 || idx >= n_args) {
       FAIL("malformed bytecode: argument index " + std::to_string(idx) + " out of range");
     }
+#endif
     return *(bp + (n_args - idx));
   };
   auto get_captured = [&](std::int32_t idx) -> aint& {
     aint n_args = bp[0];
-    // TODO: check that we are in closure
     aint* closure = as_ptr<aint>(bp[n_args + 1]);
-    // TODO: check that idx is in bounds
     return closure[idx + 1];
   };
 
@@ -274,10 +309,14 @@ void VM::run_loop() {
   };
 
   // Setup the entry frame
-  if (code.empty() || static_cast<Op>(base[0]) != Op::Begin) {
-    FAIL("malformed bytecode: code does not start with BEGIN");
+  const std::int32_t main_n_args = opd_i32_at(base + 1);
+  if (static_cast<aint*>(sp) - main_n_args - FrameWords < stack_limit) {
+    FAIL("stack overflow");
   }
-  push(0); // n_args
+  for (std::int32_t k = 0; k < main_n_args; ++k) {
+    push(box(0));
+  }
+  push(main_n_args);
   bp = sp;
   push(0); // saved bp
   push(HostReturn);
@@ -285,9 +324,11 @@ void VM::run_loop() {
 
   for (;;) {
     // Run interpreter step
+#ifndef LAMAI_VERIFY
     if (ip >= end) {
       FAIL("malformed bytecode: execution ran past the end of the code");
     }
+#endif
     insn = ip;
     const std::uint8_t opcode = *ip++;
 
@@ -371,9 +412,11 @@ void VM::run_loop() {
     }
     case Op::Barray: {
       auto n = opd_i32();
+#ifndef LAMAI_VERIFY
       if (n < 0) {
         FAIL("malformed bytecode: negative BARRAY length");
       }
+#endif
       reverse(n);
       aint result = Barray(sp, box(n));
       sp += n;
@@ -383,9 +426,11 @@ void VM::run_loop() {
     case Op::Sexp: {
       aint hash = tag_hash(opd_i32());
       std::int32_t n_fields = opd_i32();
+#ifndef LAMAI_VERIFY
       if (n_fields < 0) {
         FAIL("malformed bytecode: negative SEXP field count");
       }
+#endif
       std::int32_t count = n_fields + 1;
       push(hash);
       reverse(count);
@@ -472,15 +517,25 @@ void VM::run_loop() {
       break;
     case Op::Begin:
     case Op::BeginClosure: {
-      std::int32_t n_args = opd_i32();
+      [[maybe_unused]] std::int32_t n_args = opd_i32();
       std::int32_t n_locals = opd_i32();
-      std::int32_t n_captured = static_cast<Op>(opcode) == Op::BeginClosure ? opd_i32() : 0;
+      [[maybe_unused]] std::int32_t n_captured = static_cast<Op>(opcode) == Op::BeginClosure ? opd_i32() : 0;
+#ifdef LAMAI_VERIFY
+      // The verifier has put the maximal operand stack depth into the high bits of n_locals
+      const std::uint32_t frame_locals = unpack_n_locals(n_locals);
+      const std::uint32_t max_stack = unpack_max_stack(n_locals);
+      if (static_cast<std::size_t>(sp - stack_limit) < static_cast<std::size_t>(frame_locals) + max_stack) {
+        FAIL("stack overflow");
+      }
+      n_locals = frame_locals;
+#else
       if (n_args < 0 || n_locals < 0 || n_captured < 0) {
         FAIL("malformed bytecode: negative BEGIN operand");
       }
       if (sp - n_locals < stack_limit) {
         FAIL("stack overflow");
       }
+#endif
       for (std::int32_t i = 0; i < n_locals; i++) {
         push(box(0));
       }
@@ -489,12 +544,14 @@ void VM::run_loop() {
     case Op::Call: {
       std::int32_t target = opd_i32();
       std::int32_t n_args = opd_i32();
+#ifndef LAMAI_VERIFY
       if (n_args < 0 || sp + n_args > bp) {
         FAIL(
             "malformed bytecode: CALL with " + std::to_string(n_args) + " argument(s) but the frame holds " +
             std::to_string(bp - sp) + " word(s)"
         );
       }
+#endif
       if (target < 0) {
         const Builtin& b = resolve_builtin(target);
         aint result = call_builtin(b, sp, n_args);
@@ -502,6 +559,7 @@ void VM::run_loop() {
         push(result);
         break;
       }
+#ifndef LAMAI_VERIFY
       if (static_cast<std::size_t>(target) >= code.size() || static_cast<Op>(base[target]) != Op::Begin) {
         FAIL("malformed bytecode: CALL target " + hex8(target) + " is not a function entry");
       }
@@ -512,31 +570,40 @@ void VM::run_loop() {
             std::to_string(n_args) + ", actual: " + std::to_string(target_n_args) + ")"
         );
       }
+#endif
       push_frame(target, n_args, sp + n_args);
       break;
     }
     case Op::Callc: {
       std::int32_t n_args = opd_i32();
       // The closure value is above the arguments
+#ifndef LAMAI_VERIFY
       if (n_args < 0 || sp + n_args + 1 > bp) {
         FAIL(
             "malformed bytecode: CALLC with " + std::to_string(n_args) + "+1 arguments but the frame holds " +
             std::to_string(bp - sp) + " word(s)"
         );
       }
+#endif
       aint closure = sp[n_args];
       if (unbox(Bclosure_tag_patt(closure)) == 0) {
         FAIL("CALLC: the called value is not a closure");
       }
       aint code_ref = as_ptr<aint>(closure)[0]; // boxed offset
+#ifndef LAMAI_VERIFY
       if (!is_unboxed(code_ref) || static_cast<std::size_t>(unbox(code_ref)) >= code.size()) {
         FAIL("malformed closure: invalid code reference");
       }
+#endif
       auto target = static_cast<std::int32_t>(unbox(code_ref));
+#ifndef LAMAI_VERIFY
       Op target_op = static_cast<Op>(base[target]);
       if (target_op != Op::Begin && target_op != Op::BeginClosure) {
         FAIL("malformed bytecode: CALLC target " + hex8(target) + " is not a function entry");
       }
+#endif
+      // n_args cannot be verified statically because
+      // the target is supplied at run time
       auto target_n_args = opd_i32_at(base + target + 1);
       if (n_args != target_n_args) {
         FAIL(
@@ -549,6 +616,7 @@ void VM::run_loop() {
     }
     case Op::Closure: {
       auto target = opd_i32();
+#ifndef LAMAI_VERIFY
       if (target < 0) {
         FAIL("external CLOSURE targets are not supported yet");
       }
@@ -556,7 +624,9 @@ void VM::run_loop() {
           (static_cast<Op>(base[target]) != Op::Begin && static_cast<Op>(base[target]) != Op::BeginClosure)) {
         FAIL("malformed bytecode: CLOSURE target " + hex8(target) + " is not a closure entry");
       }
+#endif
       auto n_captured = opd_i32();
+#ifndef LAMAI_VERIFY
       if (n_captured < 0) {
         FAIL("malformed bytecode: negative number of captures");
       }
@@ -568,6 +638,7 @@ void VM::run_loop() {
             std::to_string(n_captured) + ", actual: " + std::to_string(target_n_captured) + ")"
         );
       }
+#endif
       for (std::size_t i = 0; i < static_cast<std::size_t>(n_captured); ++i) {
         auto kind = opd_u8();
         auto idx = opd_i32();
@@ -583,7 +654,11 @@ void VM::run_loop() {
           CAPTURE_CASE(Captured, get_captured)
 #undef CAPTURE_CASE
         default:
+#ifdef LAMAI_VERIFY
+          assert(false && "Unexpected capture kind!");
+#else
           FAIL("malformed bytecode: unexpected capture kind: " + std::to_string(kind));
+#endif
         }
       }
       reverse(n_captured);
@@ -606,14 +681,22 @@ void VM::run_loop() {
       break;
     }
     case Op::Eof:
+#ifdef LAMAI_VERIFY
+      assert(false && "EOF reached!");
+#else
       FAIL("malformed bytecode: EOF reached");
+#endif
 
     default: {
+#ifdef LAMAI_VERIFY
+      assert(false && "Unknown opcode!");
+#else
       const char* name = op_name(opcode);
       if (!name) {
         FAIL("malformed bytecode: unknown opcode " + std::to_string(opcode));
       }
       FAIL(std::string("opcode ") + name + " is not implemented yet");
+#endif
     }
     }
   }

@@ -10,7 +10,7 @@ endif()
 
 # Shared tools
 add_library(lama_common STATIC
-  src/common/bytecode.cpp src/common/opcodes.cpp src/common/decoder.cpp)
+  src/common/bytecode.cpp src/common/opcodes.cpp src/common/decoder.cpp src/common/verifier.cpp)
 target_include_directories(lama_common PUBLIC src/common)
 target_compile_options(lama_common PRIVATE -Wall -Wextra)
 
@@ -33,10 +33,21 @@ add_executable(lama-analyzer
 target_compile_options(lama-analyzer PRIVATE -Wall -Wextra)
 target_link_libraries(lama-analyzer PRIVATE lama_common)
 
+option(LAMAI_DEBUG "Enable assertions and debug diagnostics" OFF)
+if (LAMAI_DEBUG)
+  target_compile_options(lama_common PRIVATE -UNDEBUG)
+  target_compile_options(lamai PRIVATE -UNDEBUG)
+endif()
+
+option(LAMAI_VERIFY "Enable bytecode verification" ON)
+if (LAMAI_VERIFY)
+  target_compile_options(lama_common PRIVATE -DLAMAI_VERIFY)
+  target_compile_options(lamai PRIVATE -DLAMAI_VERIFY)
+endif()
+
 # Sanitizer build of the interpreter (the C runtime stays uninstrumented)
-# cmake -S iterative_vm -B .build/cmake/sanitized_release -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DLAMAI_SANITIZE=ON
 option(LAMAI_SANITIZE "Build lamai with AddressSanitizer and UBSan" OFF)
-if(LAMAI_SANITIZE)
+if (LAMAI_SANITIZE)
   target_compile_options(lamai PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -O1)
   target_link_options(lamai PRIVATE -fsanitize=address,undefined)
 endif()
