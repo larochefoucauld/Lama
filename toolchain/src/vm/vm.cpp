@@ -3,6 +3,7 @@
 #include "builtins.hpp"
 #include "opcodes.hpp"
 #include "runtime_api.hpp"
+#include "stack.hpp"
 #include "verifier.hpp"
 
 #include <algorithm>
@@ -15,9 +16,6 @@
 namespace lama {
 
 namespace {
-
-constexpr std::size_t StackBytes = std::size_t{64} << 20;
-alignas(alignof(aint)) static std::uint8_t Stack[StackBytes];
 
 aint* stack_high() {
   return reinterpret_cast<aint*>(&Stack[0] + StackBytes);

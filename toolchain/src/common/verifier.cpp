@@ -1,7 +1,9 @@
 #include "verifier.hpp"
 
+#include "bytecode.hpp"
 #include "decoder.hpp"
 #include "opcodes.hpp"
+#include "stack.hpp"
 
 #include <algorithm>
 #include <cassert>
@@ -45,7 +47,9 @@ public:
   explicit Verifier(Bytecode& bc)
       : bc_(bc)
       , code_(bc.mutable_code())
-      , entries_(code_.size()) {}
+      , entries_(code_.size())
+      , jumps_(stack_view<Jump, 0, StackBytes / 2>())
+      , calls_(stack_view<Offset, StackBytes / 2, StackBytes / 2>()) {}
 
   VerificationResult run();
 
@@ -69,6 +73,7 @@ private:
   void check_global(std::int32_t index) const;
   void check_index(std::int32_t index, std::uint64_t limit, const char* what) const;
   void verify_jump(std::int32_t target, std::uint32_t depth);
+  void record_jump(Jump jump);
   void record_call(Offset target);
   void verify_call(const Insn& insn);
   void verify_closure(const Insn& insn);
@@ -76,8 +81,8 @@ private:
   Bytecode& bc_;
   const std::span<std::uint8_t> code_;
   std::vector<Entry> entries_;
-  std::vector<Jump> jumps_;
-  std::vector<Offset> calls_;
+  StackView<Jump> jumps_;
+  StackView<Offset> calls_;
 #ifndef NDEBUG
   std::vector<FrameInfo> frames_;
 #endif
@@ -166,18 +171,27 @@ void Verifier::check_index(std::int32_t index, std::uint64_t limit, const char* 
   }
 }
 
+void Verifier::record_jump(Jump jump) {
+  if (!jumps_.try_push(jump)) {
+    fail_here("too many jumps");
+  }
+}
+
+void Verifier::record_call(Offset target) {
+  // Functions that were already started are verified
+  if (entries_[target].func != Unvisited) {
+    return;
+  }
+  if (!calls_.try_push(target)) {
+    fail_here("too many calls");
+  }
+}
+
 void Verifier::verify_jump(std::int32_t target, std::uint32_t depth) {
   if (target < 0 || static_cast<std::size_t>(target) >= code_.size()) {
     fail_here("jump target " + std::to_string(target) + " is outside the code section");
   }
-  jumps_.push_back({static_cast<Offset>(target), depth});
-}
-
-void Verifier::record_call(Offset target) {
-  // Functions that were already visited are verified
-  if (entries_[target].func == Unvisited) {
-    calls_.push_back(target);
-  }
+  record_jump({static_cast<Offset>(target), depth});
 }
 
 void Verifier::verify_call(const Insn& insn) {
@@ -267,7 +281,7 @@ void Verifier::start_function(Offset func) {
   };
   entries_[func] = {0, func};
   max_depth_ = 0;
-  jumps_.push_back({func + scratch_.size, 0});
+  record_jump({func + scratch_.size, 0});
 }
 
 void Verifier::finish_function() {
@@ -313,7 +327,7 @@ void Verifier::scan(Offset offset, std::uint32_t depth) {
 
     Insn::decode(insn_, code_, offset);
     const Insn& insn = insn_;
-    const std::vector<std::int32_t>& args = insn.args;
+    const Args& args = insn.args;
 
     switch (insn.op) {
     case Op::Add:
@@ -482,16 +496,18 @@ VerificationResult Verifier::run() {
   }
 
   // Traverse from entrypoints
-  calls_ = bc_.entry_points();
-  for (auto entry : calls_) {
+  for (Offset entry : bc_.entry_points()) {
     if (entry >= code_.size() || code_[entry] != static_cast<std::uint8_t>(Op::Begin)) {
       fail(entry, "entry point is not a function entry (BEGIN)");
+    }
+    if (!calls_.try_push(entry)) {
+      fail_here("too many calls");
     }
   }
 
   while (!calls_.empty()) {
-    Offset func = calls_.back();
-    calls_.pop_back();
+    const Offset func = calls_.peek();
+    calls_.pop();
     if (entries_[func].func != Unvisited) {
       continue;
     }
@@ -499,8 +515,8 @@ VerificationResult Verifier::run() {
     // Handle all blocks that are reachable (via jumps)
     // from this function before moving to the next one
     while (!jumps_.empty()) {
-      Jump jump = jumps_.back();
-      jumps_.pop_back();
+      const Jump jump = jumps_.peek();
+      jumps_.pop();
       scan(jump.target, jump.depth);
     }
     finish_function();

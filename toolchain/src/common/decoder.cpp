@@ -147,13 +147,18 @@ Offset decode_at(std::span<const std::uint8_t> code, Offset offset, Insn& insn) 
   }
 
   insn.args.clear();
+  auto add = [&](std::int32_t value) {
+    if (!insn.args.push_back(value)) {
+      throw BytecodeError("too many operands at offset " + std::to_string(insn.offset));
+    }
+  };
   for (OperandType type : format->operands) {
     switch (type) {
     case OperandType::U8:
-      insn.args.push_back(r.u8());
+      add(r.u8());
       break;
     case OperandType::I32:
-      insn.args.push_back(r.i32());
+      add(r.i32());
       break;
     case OperandType::CaptureList: {
       if (insn.args.empty() || insn.args.back() < 0) {
@@ -167,8 +172,8 @@ Offset decode_at(std::span<const std::uint8_t> code, Offset offset, Insn& insn) 
               "unknown capture kind " + std::to_string(kind) + " at offset " + std::to_string(insn.offset)
           );
         }
-        insn.args.push_back(kind);
-        insn.args.push_back(r.i32());
+        add(kind);
+        add(r.i32());
       }
       break;
     }
